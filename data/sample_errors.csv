@@ -1,0 +1,4 @@
+timestamp,service,error_code,message,region
+2026-07-01T10:00:00Z,IAM,AccessDenied,"User is not authorized to perform sts:AssumeRole using key AKIAFAKE1234567890",us-east-1
+2026-07-01T10:05:00Z,EC2,UnauthorizedOperation,"You are not authorized to perform ec2:StartInstances",us-east-1
+2026-07-01T10:10:00Z,Lambda,ThrottlingException,"Rate exceeded. Bearer fake-token-123456",us-west-2
