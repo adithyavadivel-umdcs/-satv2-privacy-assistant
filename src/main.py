@@ -1,4 +1,5 @@
 import argparse
+import re
 from html import escape
 from pathlib import Path
 
@@ -6,7 +7,7 @@ import pandas as pd
 
 from classifier import classify_finding
 from prioritizer import prioritize_finding
-from privacy_check import validate_claude_safe_summary
+from privacy_check import PRIVACY_RISK_PATTERNS, validate_claude_safe_summary
 from redactor import redact_text
 from satv2_parser import normalize_satv2_row
 
@@ -15,6 +16,34 @@ OUTPUT_PATH = Path("output/sanitized_errors.csv")
 SUMMARY_PATH = Path("output/summary.md")
 HTML_REPORT_PATH = Path("output/report.html")
 CLAUDE_SAFE_SUMMARY_PATH = Path("output/claude_safe_summary.md")
+MAX_DISPLAY_GROUPS = 50
+TRUNCATION_NOTE = "Only the top 50 findings are shown."
+HOSTNAME_PATTERN = re.compile(r"\b[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+\b")
+
+
+def sanitize_claude_value(value) -> str:
+    """Return a Markdown-safe value for the Claude-safe summary."""
+    safe_value = redact_text(str(value)).replace("|", "/").replace("\n", " ").strip()
+
+    for pattern in PRIVACY_RISK_PATTERNS.values():
+        safe_value = pattern.sub("[REDACTED]", safe_value)
+
+    safe_value = HOSTNAME_PATTERN.sub("[REDACTED_HOSTNAME]", safe_value)
+
+    return safe_value or "N/A"
+
+
+def format_breakdown(values: pd.Series) -> str:
+    """Return a compact count breakdown for the executive overview."""
+    if values.empty:
+        return "None"
+
+    parts = []
+
+    for name, count in values.head(5).items():
+        parts.append(f"{sanitize_claude_value(name)} ({count})")
+
+    return ", ".join(parts)
 
 
 def has_satv2_columns(rows: pd.DataFrame) -> bool:
@@ -57,6 +86,7 @@ def normalize_report_rows(sanitized_rows: pd.DataFrame) -> pd.DataFrame:
                     "region": finding.region,
                     "severity": finding.severity,
                     "status": finding.status,
+                    "recommendation": finding.recommendation,
                 }
                 for finding in findings
             ]
@@ -68,6 +98,7 @@ def normalize_report_rows(sanitized_rows: pd.DataFrame) -> pd.DataFrame:
     report_rows["region"] = sanitized_rows.get("region", "")
     report_rows["severity"] = sanitized_rows.get("severity", "")
     report_rows["status"] = sanitized_rows.get("status", "")
+    report_rows["recommendation"] = ""
     report_rows["category"] = sanitized_rows.apply(
         lambda row: classify_finding(
             str(row.get("service", "")),
@@ -96,11 +127,13 @@ def get_grouped_findings() -> pd.DataFrame:
         report_rows.groupby(
             [
                 "finding",
+                "service",
                 "severity",
                 "status",
                 "region",
                 "category",
                 "priority_score",
+                "recommendation",
             ]
         )
         .size()
@@ -109,8 +142,20 @@ def get_grouped_findings() -> pd.DataFrame:
     )
 
 
+def get_display_findings(grouped_findings: pd.DataFrame) -> tuple[pd.DataFrame, bool]:
+    """Return all groups unless there are more than the display limit."""
+    is_truncated = len(grouped_findings) > MAX_DISPLAY_GROUPS
+
+    if is_truncated:
+        return grouped_findings.head(MAX_DISPLAY_GROUPS), True
+
+    return grouped_findings, False
+
+
 def write_summary(total_rows: int, grouped_findings: pd.DataFrame) -> None:
     """Write a Markdown findings summary grouped by service, error code, and region."""
+    display_findings, is_truncated = get_display_findings(grouped_findings)
+
     with SUMMARY_PATH.open("w", encoding="utf-8") as summary_file:
         summary_file.write("# AWS SATv2 Findings Summary\n\n")
         summary_file.write(f"Total rows processed: {total_rows}\n\n")
@@ -120,14 +165,19 @@ def write_summary(total_rows: int, grouped_findings: pd.DataFrame) -> None:
         )
         summary_file.write("| --- | --- | --- | --- | --- | --- | --- |\n")
 
-        for row in grouped_findings.itertuples(index=False):
+        for row in display_findings.itertuples(index=False):
             summary_file.write(
                 f"| {row.finding} | {row.severity} | {row.status} | {row.region} | {row.category} | {row.priority_score} | {row.count} |\n"
             )
 
+        if is_truncated:
+            summary_file.write(f"\n{TRUNCATION_NOTE}\n")
+
 
 def write_html_report(total_rows: int, grouped_findings: pd.DataFrame) -> None:
     """Write a simple HTML report with grouped sanitized finding counts."""
+    display_findings, is_truncated = get_display_findings(grouped_findings)
+
     with HTML_REPORT_PATH.open("w", encoding="utf-8") as report_file:
         report_file.write(
             """<!doctype html>
@@ -187,7 +237,7 @@ def write_html_report(total_rows: int, grouped_findings: pd.DataFrame) -> None:
         report_file.write("      </thead>\n")
         report_file.write("      <tbody>\n")
 
-        for row in grouped_findings.itertuples(index=False):
+        for row in display_findings.itertuples(index=False):
             report_file.write("        <tr>\n")
             report_file.write(f"          <td>{escape(str(row.finding))}</td>\n")
             report_file.write(f"          <td>{escape(str(row.severity))}</td>\n")
@@ -201,7 +251,14 @@ def write_html_report(total_rows: int, grouped_findings: pd.DataFrame) -> None:
         report_file.write(
             """      </tbody>
     </table>
-  </main>
+"""
+        )
+
+        if is_truncated:
+            report_file.write(f"    <p>{TRUNCATION_NOTE}</p>\n")
+
+        report_file.write(
+            """  </main>
 </body>
 </html>
 """
@@ -210,26 +267,53 @@ def write_html_report(total_rows: int, grouped_findings: pd.DataFrame) -> None:
 
 def write_claude_safe_summary(total_rows: int, grouped_findings: pd.DataFrame) -> None:
     """Write a grouped summary that is safe to paste into Claude."""
+    display_findings, is_truncated = get_display_findings(grouped_findings)
+    severity_breakdown = (
+        grouped_findings.groupby("severity")["count"].sum().sort_values(ascending=False)
+    )
+    top_services = (
+        grouped_findings.groupby("service")["count"].sum().sort_values(ascending=False)
+    )
+    top_regions = (
+        grouped_findings.groupby("region")["count"].sum().sort_values(ascending=False)
+    )
     summary_lines = [
         "# Claude-Safe SATv2 Summary",
         "",
-        f"Total findings: {total_rows}",
+        "## Executive Overview",
+        f"- Total findings: {total_rows}",
+        f"- Unique finding groups: {len(grouped_findings)}",
+        f"- Severity breakdown: {format_breakdown(severity_breakdown)}",
+        f"- Top affected services: {format_breakdown(top_services)}",
+        f"- Top affected regions: {format_breakdown(top_regions)}",
         "",
-        "## Top Findings",
+        "## Top Priority Findings",
         "",
-        "| finding_name | severity | status | region | category | priority_score | count |",
-        "| --- | --- | --- | --- | --- | --- | --- |",
+        "| finding_name | service | severity | status | region | category | priority_score | count | sanitized_recommendation |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
 
-    for row in grouped_findings.itertuples(index=False):
+    for row in display_findings.itertuples(index=False):
         summary_lines.append(
-            f"| {row.finding} | {row.severity} | {row.status} | {row.region} | {row.category} | {row.priority_score} | {row.count} |"
+            f"| {sanitize_claude_value(row.finding)} | {sanitize_claude_value(row.service)} | {sanitize_claude_value(row.severity)} | {sanitize_claude_value(row.status)} | {sanitize_claude_value(row.region)} | {sanitize_claude_value(row.category)} | {row.priority_score} | {row.count} | {sanitize_claude_value(row.recommendation)} |"
         )
+
+    if is_truncated:
+        summary_lines.extend(["", TRUNCATION_NOTE])
 
     summary_lines.extend(
         [
             "",
-            "This summary was generated from locally redacted data. Raw CSV contents were not included.",
+            "## Research Questions for Claude",
+            "- What is the likely root cause of the highest-priority findings?",
+            "- What AWS best-practice remediation should be applied?",
+            "- What implementation order should be followed?",
+            "- Which items are quick wins?",
+            "- What are the risks of not fixing these findings?",
+            "- Which findings are likely related and should be remediated together?",
+            "",
+            "## Privacy Note",
+            "This summary was generated from locally sanitized data. Raw CSV rows, ARNs, account IDs, resource IDs, IPs, emails, hostnames, internal names, and sensitive credential values are excluded.",
             "",
         ]
     )

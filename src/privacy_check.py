@@ -20,7 +20,14 @@ PRIVACY_RISK_PATTERNS: dict[str, re.Pattern[str]] = {
     ),
     "email": re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"),
     "resource_id": re.compile(r"\b(?:i|sg|subnet|vpc|ami|vol)-[A-Za-z0-9]+\b"),
-    "sensitive_word": re.compile(r"\b(?:password|secret|token|api_key)\b", re.IGNORECASE),
+    "sensitive_assignment": re.compile(
+        r"\b(?:password|secret|token|api_key)\s*[:=]\s*[^\s,;|]+",
+        re.IGNORECASE,
+    ),
+    "private_key": re.compile(
+        r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----",
+        re.IGNORECASE | re.DOTALL,
+    ),
 }
 
 
