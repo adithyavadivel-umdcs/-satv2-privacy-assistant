@@ -43,13 +43,23 @@ def _service_from_arn(resource_arn: str) -> str:
 
 def normalize_satv2_row(row: dict) -> Finding:
     """Normalize one SATv2 CSV row into a Finding."""
-    finding_name = _get_text(row, "Check Name")
-    status = _get_text(row, "Status")
-    severity = _get_text(row, "Severity")
-    resource = _get_text(row, "Resource ARN")
-    region = _get_text(row, "Region")
-    recommendation = _get_text(row, "Recommendation")
-    service = _service_from_arn(resource)
+    if "check_title" in row:
+        finding_name = _get_text(row, "check_title")
+        status = _get_text(row, "status")
+        severity = _get_text(row, "severity")
+        resource = ""
+        region = _get_text(row, "region")
+        recommendation = _get_text(row, "remediation_recommendation_text")
+        service = _get_text(row, "service_name")
+    else:
+        finding_name = _get_text(row, "Check Name")
+        status = _get_text(row, "Status")
+        severity = _get_text(row, "Severity")
+        resource = _get_text(row, "Resource ARN")
+        region = _get_text(row, "Region")
+        recommendation = _get_text(row, "Recommendation")
+        service = _service_from_arn(resource)
+
     category = classify_finding(service, finding_name, recommendation)
 
     # TODO: Add mappings for any additional SATv2 export columns once the full

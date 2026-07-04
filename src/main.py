@@ -19,7 +19,7 @@ CLAUDE_SAFE_SUMMARY_PATH = Path("output/claude_safe_summary.md")
 
 def has_satv2_columns(rows: pd.DataFrame) -> bool:
     """Return True when the CSV looks like a SATv2 export."""
-    required_columns = {
+    title_case_columns = {
         "Check Name",
         "Status",
         "Severity",
@@ -27,7 +27,18 @@ def has_satv2_columns(rows: pd.DataFrame) -> bool:
         "Region",
         "Recommendation",
     }
-    return required_columns.issubset(rows.columns)
+    lowercase_columns = {
+        "check_title",
+        "status",
+        "service_name",
+        "severity",
+        "region",
+        "remediation_recommendation_text",
+    }
+
+    return title_case_columns.issubset(rows.columns) or lowercase_columns.issubset(
+        rows.columns
+    )
 
 
 def normalize_report_rows(sanitized_rows: pd.DataFrame) -> pd.DataFrame:
