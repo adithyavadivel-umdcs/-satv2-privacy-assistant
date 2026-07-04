@@ -4,6 +4,8 @@ from pathlib import Path
 
 import pandas as pd
 
+from classifier import classify_finding
+from prioritizer import prioritize_finding
 from redactor import redact_text
 
 
@@ -13,13 +15,35 @@ HTML_REPORT_PATH = Path("output/report.html")
 
 
 def get_grouped_findings() -> pd.DataFrame:
-    """Return sanitized findings grouped by service, error code, and region."""
+    """Return sanitized findings grouped by category, service, error code, and region."""
     sanitized_rows = pd.read_csv(OUTPUT_PATH)
+    sanitized_rows["severity"] = sanitized_rows.get("severity", "")
+    sanitized_rows["status"] = sanitized_rows.get("status", "")
+    sanitized_rows["finding_name"] = sanitized_rows.get(
+        "finding_name", sanitized_rows.get("error_code", "")
+    )
+    sanitized_rows["category"] = sanitized_rows.apply(
+        lambda row: classify_finding(
+            str(row["service"]),
+            str(row["error_code"]),
+            str(row.get("message", "")),
+        ),
+        axis=1,
+    )
+    sanitized_rows["priority_score"] = sanitized_rows.apply(
+        lambda row: prioritize_finding(
+            str(row["severity"]),
+            str(row["status"]),
+            str(row["category"]),
+            str(row["finding_name"]),
+        ),
+        axis=1,
+    )
     return (
-        sanitized_rows.groupby(["service", "error_code", "region"])
-        .size()
-        .reset_index(name="count")
-        .sort_values(by="count", ascending=False)
+        sanitized_rows.groupby(["category", "service", "error_code", "region"])
+        .agg(count=("category", "size"), priority_score=("priority_score", "max"))
+        .reset_index()
+        .sort_values(by=["priority_score", "count"], ascending=False)
     )
 
 
@@ -29,12 +53,14 @@ def write_summary(total_rows: int, grouped_findings: pd.DataFrame) -> None:
         summary_file.write("# AWS SATv2 Findings Summary\n\n")
         summary_file.write(f"Total rows processed: {total_rows}\n\n")
         summary_file.write("## Top Finding Groups\n\n")
-        summary_file.write("| service | error_code | region | finding_count |\n")
-        summary_file.write("| --- | --- | --- | --- |\n")
+        summary_file.write(
+            "| Category | service | error_code | region | finding_count | Priority Score |\n"
+        )
+        summary_file.write("| --- | --- | --- | --- | --- | --- |\n")
 
         for row in grouped_findings.itertuples(index=False):
             summary_file.write(
-                f"| {row.service} | {row.error_code} | {row.region} | {row.count} |\n"
+                f"| {row.category} | {row.service} | {row.error_code} | {row.region} | {row.count} | {row.priority_score} |\n"
             )
 
 
@@ -88,20 +114,24 @@ def write_html_report(total_rows: int, grouped_findings: pd.DataFrame) -> None:
         report_file.write("    <table>\n")
         report_file.write("      <thead>\n")
         report_file.write("        <tr>\n")
+        report_file.write("          <th>Category</th>\n")
         report_file.write("          <th>service</th>\n")
         report_file.write("          <th>error_code</th>\n")
         report_file.write("          <th>region</th>\n")
         report_file.write("          <th>finding_count</th>\n")
+        report_file.write("          <th>Priority Score</th>\n")
         report_file.write("        </tr>\n")
         report_file.write("      </thead>\n")
         report_file.write("      <tbody>\n")
 
         for row in grouped_findings.itertuples(index=False):
             report_file.write("        <tr>\n")
+            report_file.write(f"          <td>{escape(str(row.category))}</td>\n")
             report_file.write(f"          <td>{escape(str(row.service))}</td>\n")
             report_file.write(f"          <td>{escape(str(row.error_code))}</td>\n")
             report_file.write(f"          <td>{escape(str(row.region))}</td>\n")
             report_file.write(f"          <td>{row.count}</td>\n")
+            report_file.write(f"          <td>{row.priority_score}</td>\n")
             report_file.write("        </tr>\n")
 
         report_file.write(
