@@ -1,0 +1,6 @@
+Check Name,Status,Severity,Resource ARN,Region,Recommendation
+Amazon Linux 2018.03 detected,FAILED,Critical,arn:aws:ec2:us-east-1:123456789012:instance/i-abc123,us-east-1,Upgrade to Amazon Linux 2 or AL2023
+IMDSv1 enabled,FAILED,High,arn:aws:ec2:us-east-1:123456789012:instance/i-def456,us-east-1,Require IMDSv2
+Security group allows public SSH,FAILED,High,arn:aws:ec2:us-east-1:123456789012:security-group/sg-abc123,us-east-1,Restrict inbound SSH access
+Launch template uses deprecated AMI,FAILED,High,arn:aws:autoscaling:us-west-2:123456789012:autoScalingGroup/test-asg,us-west-2,Update launch template AMI
+Missing required tags,FAILED,Medium,arn:aws:ec2:us-west-2:123456789012:instance/i-ghi789,us-west-2,Apply required tags

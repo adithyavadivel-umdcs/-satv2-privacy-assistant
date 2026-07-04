@@ -7,6 +7,7 @@ import pandas as pd
 from classifier import classify_finding
 from prioritizer import prioritize_finding
 from redactor import redact_text
+from satv2_parser import normalize_satv2_row
 
 
 OUTPUT_PATH = Path("output/sanitized_errors.csv")
@@ -14,35 +15,83 @@ SUMMARY_PATH = Path("output/summary.md")
 HTML_REPORT_PATH = Path("output/report.html")
 
 
-def get_grouped_findings() -> pd.DataFrame:
-    """Return sanitized findings grouped by category, service, error code, and region."""
-    sanitized_rows = pd.read_csv(OUTPUT_PATH)
-    sanitized_rows["severity"] = sanitized_rows.get("severity", "")
-    sanitized_rows["status"] = sanitized_rows.get("status", "")
-    sanitized_rows["finding_name"] = sanitized_rows.get(
-        "finding_name", sanitized_rows.get("error_code", "")
-    )
-    sanitized_rows["category"] = sanitized_rows.apply(
+def has_satv2_columns(rows: pd.DataFrame) -> bool:
+    """Return True when the CSV looks like a SATv2 export."""
+    required_columns = {
+        "Check Name",
+        "Status",
+        "Severity",
+        "Resource ARN",
+        "Region",
+        "Recommendation",
+    }
+    return required_columns.issubset(rows.columns)
+
+
+def normalize_report_rows(sanitized_rows: pd.DataFrame) -> pd.DataFrame:
+    """Return rows with common report columns for grouping."""
+    if has_satv2_columns(sanitized_rows):
+        findings = [
+            normalize_satv2_row(row)
+            for row in sanitized_rows.to_dict(orient="records")
+        ]
+        return pd.DataFrame(
+            [
+                {
+                    "category": finding.category,
+                    "service": finding.service,
+                    "finding": finding.finding_name,
+                    "region": finding.region,
+                    "severity": finding.severity,
+                    "status": finding.status,
+                }
+                for finding in findings
+            ]
+        )
+
+    report_rows = pd.DataFrame()
+    report_rows["service"] = sanitized_rows.get("service", "")
+    report_rows["finding"] = sanitized_rows.get("error_code", "")
+    report_rows["region"] = sanitized_rows.get("region", "")
+    report_rows["severity"] = sanitized_rows.get("severity", "")
+    report_rows["status"] = sanitized_rows.get("status", "")
+    report_rows["category"] = sanitized_rows.apply(
         lambda row: classify_finding(
-            str(row["service"]),
-            str(row["error_code"]),
+            str(row.get("service", "")),
+            str(row.get("error_code", "")),
             str(row.get("message", "")),
         ),
         axis=1,
     )
-    sanitized_rows["priority_score"] = sanitized_rows.apply(
+    return report_rows
+
+
+def get_grouped_findings() -> pd.DataFrame:
+    """Return sanitized findings grouped by SATv2 report fields."""
+    sanitized_rows = pd.read_csv(OUTPUT_PATH)
+    report_rows = normalize_report_rows(sanitized_rows)
+    report_rows["priority_score"] = report_rows.apply(
         lambda row: prioritize_finding(
             str(row["severity"]),
             str(row["status"]),
             str(row["category"]),
-            str(row["finding_name"]),
+            str(row["finding"]),
         ),
         axis=1,
     )
     return (
-        sanitized_rows.groupby(["category", "service", "error_code", "region"])
-        .agg(count=("category", "size"), priority_score=("priority_score", "max"))
-        .reset_index()
+        report_rows.groupby(
+            [
+                "finding",
+                "severity",
+                "status",
+                "region",
+                "category",
+                "priority_score",
+            ]
+        )
+        .size()
+        .reset_index(name="count")
         .sort_values(by=["priority_score", "count"], ascending=False)
     )
 
@@ -54,13 +103,13 @@ def write_summary(total_rows: int, grouped_findings: pd.DataFrame) -> None:
         summary_file.write(f"Total rows processed: {total_rows}\n\n")
         summary_file.write("## Top Finding Groups\n\n")
         summary_file.write(
-            "| Category | service | error_code | region | finding_count | Priority Score |\n"
+            "| finding_name | severity | status | region | category | Priority Score | finding_count |\n"
         )
-        summary_file.write("| --- | --- | --- | --- | --- | --- |\n")
+        summary_file.write("| --- | --- | --- | --- | --- | --- | --- |\n")
 
         for row in grouped_findings.itertuples(index=False):
             summary_file.write(
-                f"| {row.category} | {row.service} | {row.error_code} | {row.region} | {row.count} | {row.priority_score} |\n"
+                f"| {row.finding} | {row.severity} | {row.status} | {row.region} | {row.category} | {row.priority_score} | {row.count} |\n"
             )
 
 
@@ -114,24 +163,26 @@ def write_html_report(total_rows: int, grouped_findings: pd.DataFrame) -> None:
         report_file.write("    <table>\n")
         report_file.write("      <thead>\n")
         report_file.write("        <tr>\n")
-        report_file.write("          <th>Category</th>\n")
-        report_file.write("          <th>service</th>\n")
-        report_file.write("          <th>error_code</th>\n")
+        report_file.write("          <th>finding_name</th>\n")
+        report_file.write("          <th>severity</th>\n")
+        report_file.write("          <th>status</th>\n")
         report_file.write("          <th>region</th>\n")
-        report_file.write("          <th>finding_count</th>\n")
+        report_file.write("          <th>category</th>\n")
         report_file.write("          <th>Priority Score</th>\n")
+        report_file.write("          <th>finding_count</th>\n")
         report_file.write("        </tr>\n")
         report_file.write("      </thead>\n")
         report_file.write("      <tbody>\n")
 
         for row in grouped_findings.itertuples(index=False):
             report_file.write("        <tr>\n")
-            report_file.write(f"          <td>{escape(str(row.category))}</td>\n")
-            report_file.write(f"          <td>{escape(str(row.service))}</td>\n")
-            report_file.write(f"          <td>{escape(str(row.error_code))}</td>\n")
+            report_file.write(f"          <td>{escape(str(row.finding))}</td>\n")
+            report_file.write(f"          <td>{escape(str(row.severity))}</td>\n")
+            report_file.write(f"          <td>{escape(str(row.status))}</td>\n")
             report_file.write(f"          <td>{escape(str(row.region))}</td>\n")
-            report_file.write(f"          <td>{row.count}</td>\n")
+            report_file.write(f"          <td>{escape(str(row.category))}</td>\n")
             report_file.write(f"          <td>{row.priority_score}</td>\n")
+            report_file.write(f"          <td>{row.count}</td>\n")
             report_file.write("        </tr>\n")
 
         report_file.write(
