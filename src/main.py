@@ -7,6 +7,30 @@ from redactor import redact_text
 
 
 OUTPUT_PATH = Path("output/sanitized_errors.csv")
+SUMMARY_PATH = Path("output/summary.md")
+
+
+def write_summary(total_rows: int) -> None:
+    """Write a Markdown summary grouped by service, error code, and region."""
+    sanitized_rows = pd.read_csv(OUTPUT_PATH)
+    grouped_errors = (
+        sanitized_rows.groupby(["service", "error_code", "region"])
+        .size()
+        .reset_index(name="count")
+        .sort_values(by="count", ascending=False)
+    )
+
+    with SUMMARY_PATH.open("w", encoding="utf-8") as summary_file:
+        summary_file.write("# AWS Error Summary\n\n")
+        summary_file.write(f"Total rows processed: {total_rows}\n\n")
+        summary_file.write("## Top Error Groups\n\n")
+        summary_file.write("| service | error_code | region | count |\n")
+        summary_file.write("| --- | --- | --- | --- |\n")
+
+        for row in grouped_errors.itertuples(index=False):
+            summary_file.write(
+                f"| {row.service} | {row.error_code} | {row.region} | {row.count} |\n"
+            )
 
 
 def main():
@@ -36,6 +60,8 @@ def main():
             index=False,
         )
         write_header = False
+
+    write_summary(total_rows)
 
     print(f"Total rows: {total_rows}")
     print(f"Sanitized CSV written to: {OUTPUT_PATH}")
