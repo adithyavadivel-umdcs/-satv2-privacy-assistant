@@ -6,6 +6,7 @@ import pandas as pd
 
 from classifier import classify_finding
 from prioritizer import prioritize_finding
+from privacy_check import validate_claude_safe_summary
 from redactor import redact_text
 from satv2_parser import normalize_satv2_row
 
@@ -13,6 +14,7 @@ from satv2_parser import normalize_satv2_row
 OUTPUT_PATH = Path("output/sanitized_errors.csv")
 SUMMARY_PATH = Path("output/summary.md")
 HTML_REPORT_PATH = Path("output/report.html")
+CLAUDE_SAFE_SUMMARY_PATH = Path("output/claude_safe_summary.md")
 
 
 def has_satv2_columns(rows: pd.DataFrame) -> bool:
@@ -195,6 +197,41 @@ def write_html_report(total_rows: int, grouped_findings: pd.DataFrame) -> None:
         )
 
 
+def write_claude_safe_summary(total_rows: int, grouped_findings: pd.DataFrame) -> None:
+    """Write a grouped summary that is safe to paste into Claude."""
+    summary_lines = [
+        "# Claude-Safe SATv2 Summary",
+        "",
+        f"Total findings: {total_rows}",
+        "",
+        "## Top Findings",
+        "",
+        "| finding_name | severity | status | region | category | priority_score | count |",
+        "| --- | --- | --- | --- | --- | --- | --- |",
+    ]
+
+    for row in grouped_findings.itertuples(index=False):
+        summary_lines.append(
+            f"| {row.finding} | {row.severity} | {row.status} | {row.region} | {row.category} | {row.priority_score} | {row.count} |"
+        )
+
+    summary_lines.extend(
+        [
+            "",
+            "This summary was generated from locally redacted data. Raw CSV contents were not included.",
+            "",
+        ]
+    )
+    summary_text = "\n".join(summary_lines)
+    risk_types = validate_claude_safe_summary(summary_text)
+
+    if risk_types:
+        print("Warning: Claude-safe summary may contain privacy risks.")
+        print(f"Risk types found: {', '.join(sorted(risk_types))}")
+
+    CLAUDE_SAFE_SUMMARY_PATH.write_text(summary_text, encoding="utf-8")
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="Create sanitized AWS SATv2 finding reports from a CSV file."
@@ -226,6 +263,7 @@ def main():
     grouped_findings = get_grouped_findings()
     write_summary(total_rows, grouped_findings)
     write_html_report(total_rows, grouped_findings)
+    write_claude_safe_summary(total_rows, grouped_findings)
 
     print(f"Total rows: {total_rows}")
     print(f"Sanitized CSV written to: {OUTPUT_PATH}")
